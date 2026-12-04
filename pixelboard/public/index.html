@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Advertisment Pixel Board</title>
+<style>
+body{margin:0;font-family:system-ui,sans-serif;background:#111;color:#eee}
+header{text-align:center;padding:24px 12px}
+h1{margin:0;font-size:2.2rem}
+.stats{display:flex;gap:16px;justify-content:center;flex-wrap:wrap;margin-top:12px}
+.stats div{background:#222;padding:8px 16px;border-radius:8px}
+.panel{max-width:900px;margin:0 auto 16px;padding:12px;background:#1b1b1b;border-radius:10px;display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:center}
+input[type=text],input[type=url]{padding:8px;border-radius:6px;border:1px solid #444;background:#111;color:#eee}
+button{padding:9px 16px;border:0;border-radius:6px;background:#2e8bff;color:#fff;font-weight:600;cursor:pointer}
+button:disabled{background:#444}
+.wrap{overflow:auto;max-height:70vh;margin:0 auto;max-width:1020px;border:1px solid #333}
+canvas{display:block;cursor:crosshair;image-rendering:pixelated}
+#tip{position:fixed;background:#000;border:1px solid #555;padding:6px 10px;border-radius:6px;font-size:.85rem;pointer-events:none;display:none}
+</style></head><body>
+<header><h1>Advertisment Pixel Board</h1>
+<p>1,000,000 pixels · \$1 each · own a spot, show your ad.</p>
+<div class="stats"><div>Sold: <b id="sold">0</b></div><div>Available: <b id="avail">1,000,000</b></div><div>Selected: <b id="sel">0</b> = <b id="cost">$0</b></div></div></header>
+<div class="panel">
+<span>Drag on the board to select pixels.</span>
+<input type="text" id="label" placeholder="Ad title / name">
+<input type="url" id="link" placeholder="https://yourlink.com">
+<input type="color" id="color" value="#ff4d4d">
+<button id="buy" disabled>Buy selected</button>
+<button id="clear" style="background:#555">Clear selection</button>
+</div>
+<div class="wrap"><canvas id="c" width="1000" height="1000"></canvas></div>
+<div id="tip"></div>
+<p style="text-align:center;color:#888;max-width:700px;margin:16px auto">Payments are processed securely by Stripe. Selected pixels are held for 30 minutes while you check out (grey blocks).</p>
+<script>
+const N=1000,c=document.getElementById('c'),x=c.getContext('2d');
+let owner=new Int32Array(N*N),ads=[],sel=null,drag=null;
+async function load(){owner.fill(0);ads=await (await fetch('/api/ads')).json();ads.forEach((a,i)=>fill(a,i+1));draw()}
+function fill(a,id){for(let j=a.y;j<a.y+a.h;j++)for(let i=a.x;i<a.x+a.w;i++)owner[j*N+i]=id}
+function draw(){x.fillStyle='#1c1c1c';x.fillRect(0,0,N,N);
+x.strokeStyle='#262626';x.lineWidth=1;x.beginPath();
+for(let i=0;i<=N;i+=50){x.moveTo(i+.5,0);x.lineTo(i+.5,N);x.moveTo(0,i+.5);x.lineTo(N,i+.5)}x.stroke();
+ads.forEach(a=>{x.fillStyle=a.status==='pending'?'#555':a.color;x.fillRect(a.x,a.y,a.w,a.h);
+if(a.w>40&&a.h>12){x.fillStyle='#fff';x.font='11px sans-serif';x.fillText(a.label.slice(0,Math.floor(a.w/6)),a.x+3,a.y+11)}});
+if(sel){x.fillStyle='rgba(46,139,255,.5)';x.fillRect(sel.x,sel.y,sel.w,sel.h);x.strokeStyle='#2e8bff';x.strokeRect(sel.x+.5,sel.y+.5,sel.w,sel.h)}
+let s=0;ads.forEach(a=>s+=a.w*a.h);
+sold.textContent=s.toLocaleString();avail.textContent=(N*N-s).toLocaleString();
+const n=sel?sel.w*sel.h:0;document.getElementById('sel').textContent=n.toLocaleString();cost.textContent='$'+n.toLocaleString();buy.disabled=!n}
+function pos(e){const r=c.getBoundingClientRect();return{x:Math.max(0,Math.min(N-1,Math.floor((e.clientX-r.left)*N/r.width))),y:Math.max(0,Math.min(N-1,Math.floor((e.clientY-r.top)*N/r.height)))}}
+function free(r){for(let j=r.y;j<r.y+r.h;j++)for(let i=r.x;i<r.x+r.w;i++)if(owner[j*N+i])return false;return true}
+c.onmousedown=e=>{drag=pos(e)};
+window.onmouseup=()=>{drag=null};
+c.onmousemove=e=>{const p=pos(e);
+if(drag){sel={x:Math.min(drag.x,p.x),y:Math.min(drag.y,p.y),w:Math.abs(p.x-drag.x)+1,h:Math.abs(p.y-drag.y)+1};draw()}
+const id=owner[p.y*N+p.x],t=document.getElementById('tip');
+if(id){const a=ads[id-1];t.style.display='block';t.style.left=e.clientX+12+'px';t.style.top=e.clientY+12+'px';t.textContent=a.label+(a.link?' — click to visit':'')}else t.style.display='none'};
+c.onclick=e=>{if(sel&&sel.w*sel.h>1)return;const p=pos(e),id=owner[p.y*N+p.x];if(id&&ads[id-1].link)window.open(ads[id-1].link,'_blank','noopener')};
+clear.onclick=()=>{sel=null;draw()};
+buy.onclick=async()=>{let l=link.value.trim();if(l&&!/^https?:\/\//.test(l)){alert('Link must start with http:// or https://');return}
+buy.disabled=true;buy.textContent='Redirecting...';
+try{const r=await fetch('/api/checkout',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...sel,color:color.value,label:label.value||'Ad',link:l})});
+const d=await r.json();if(d.url){location=d.url;return}alert(d.error||'Error');await load()}catch(e){alert('Network error')}
+buy.textContent='Buy selected';draw()};
+if(location.search.includes('paid'))alert('Thanks! Your pixels will appear as soon as payment is confirmed.');
+load();setInterval(load,15000);
+</script></body></html>
